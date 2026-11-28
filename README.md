@@ -8,9 +8,6 @@
 
 I built a two-tier web application across two Azure regions, entirely in Terraform, to practice designing, deploying, and testing cross-region disaster recovery. West US 3 serves all traffic. Central US stays warm: its network, load balancer, and SQL server are always running, while the web VMs exist only as continuously replicated disks until a failover brings them online. Azure Front Door gives users one address and shifts traffic to whichever region is healthy.
 
-The design changed as I built it. I started with three VMs per region, a management subnet with a self-hosted runner, and Ansible for configuration. I cut it to two VMs to reduce replication cost while keeping zone redundancy, replaced Ansible with cloud-init since stateless web VMs only need one-time setup, and removed the runner and its subnet. I also moved Front Door out of the global stack, because it needs both regions' load balancer IPs and has to deploy last.
-
-The primary region changed during deployment too. I designed the lab around East US 2, but the first apply failed: my subscription couldn't create Azure SQL servers there, and the B-series VM size was out of capacity. I checked SQL and VM availability region by region, found West US 3 and Central US were the only regions where both worked, and moved the primary to West US 3 by renaming one stack and changing two variables. That move is in step 16.
 
 How credentials are handled:
 
