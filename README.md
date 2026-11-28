@@ -1,7 +1,5 @@
 # Azure Multi-Region Disaster Recovery Lab with Terraform
 
-**Status:** ✅ Complete. Deployed, tested, and failed over from West US 3 to Central US, then torn down to stop costs.
-
 ## Video Walkthrough
 
 > 🎥 Loom walkthrough coming soon.
