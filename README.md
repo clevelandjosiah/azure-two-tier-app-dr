@@ -8,6 +8,8 @@
 
 I built a two-tier web application across two Azure regions, entirely in Terraform, to practice designing, deploying, and testing cross-region disaster recovery. West US 3 serves all traffic. Central US stays warm: its network, load balancer, and SQL server are always running, while the web VMs exist only as continuously replicated disks until a failover brings them online. Azure Front Door gives users one address and shifts traffic to whichever region is healthy.
 
+When a company's primary Azure region goes down, the web app recovers in a second region within minutes, and customers keep using the same URL. Front Door automatically routes them to the healthy region, with no DNS changes or customer-side action needed.
+
 
 How credentials are handled:
 
