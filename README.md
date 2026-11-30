@@ -292,7 +292,7 @@ When the app looks up the SQL name, Azure DNS redirects it to the `privatelink` 
 | Vault location | West US 3 | A backup vault must be in the same region as the VMs it protects |
 | Storage | Geo-redundant, Cross Region Restore on | Backups can be restored in West US 3's paired region, East US |
 | Policy | Daily, 7-day retention, 2-day instant restore | Recent snapshots stay local for fast restores |
-| Soft delete | On, enforced by Azure | New vaults can no longer turn it off. See step 16. |
+| Soft delete | On, enforced by Azure | New vaults can no longer turn it off. |
 
 Backup isn't the failover path. Site Recovery copies every disk write within minutes, which means it also copies deletions, corruption, and ransomware. Backups keep clean copies from before the damage.
 
@@ -348,7 +348,7 @@ data "azurerm_monitor_diagnostic_categories" "this" {
 
 | Alert | Type | Fires when | Result |
 |---|---|---|---|
-| `alert-frontdoor-primary-down` | Metric | Origin health averages below 25% | ❌ False positive. See step 16. |
+| `alert-frontdoor-primary-down` | Metric | Origin health averages below 25% | ❌ False positive.|
 | `alert-lb-backend-unhealthy` | Metric | A primary web VM fails its health probe | Not evaluated separately |
 | `alert-asr-replication-critical` | KQL | A replicated VM's health turns Critical | Did not fire. Replication stayed healthy. |
 
@@ -371,9 +371,9 @@ grep -rnE "sttfstateXXXXX|you@yourdomain.com|00000000-0000" stacks/ --include="*
 | `terraform validate` | Caught two NSG attributes still using the singular `_prefix` with a list. Fixed. |
 | Placeholders | None left |
 | Global plan | No changes, confirming it was fully deployed |
-| Primary plan | 39 to add, 0 to destroy, after fixing the state problem in step 16 |
+| Primary plan | 39 to add, 0 to destroy.|
 | DR plan | 24 to add, 0 to destroy |
-| vCPU quota | 4 per region. Quota alone wasn't enough: the size I planned on was restricted for my subscription. See step 16. |
+| vCPU quota | 4 per region. Quota alone wasn't enough: the size I planned on was restricted for my subscription. |
 
 ### 13. Deploy the regions
 
@@ -510,7 +510,7 @@ for nic in $(az network nic list -g rg-dr-cus --query "[?virtualMachine!=null].n
 done
 ```
 
-**5. Correct the page label.** cloud-init wrote the region into the page as fixed text when the VMs were built, so the recovered VMs still claimed `westus3`. I rewrote it from the Instance Metadata Service, which reports the real region. The permanent fix is in step 16.
+**5. Correct the page label.** cloud-init wrote the region into the page as fixed text when the VMs were built, so the recovered VMs still claimed `westus3`. I rewrote it from the Instance Metadata Service, which reports the real region.
 
 **6. Verify.** Same URL, now served from Central US:
 
@@ -530,7 +530,7 @@ Front Door's origin request count shows traffic before the outage, nothing durin
 
 The 31 minutes is honest drill time, not automation time. Most of it was me working through manual steps: the SQL command, the portal, and the load balancer attachment. Automating step 4 inside the recovery plan would remove most of the gap.
 
-**Alerting.** The Front Door alert fired, but at 12:13 PM, almost three hours before the outage. It was a false positive, covered in step 16:
+**Alerting.** The Front Door alert fired, but at 12:13 PM, almost three hours before the outage. It was a false positive.
 
 ![Alert fired at 12:13 PM, before any outage](screenshots/15-alert-false-positive.png)
 
