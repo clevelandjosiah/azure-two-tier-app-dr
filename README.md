@@ -490,8 +490,6 @@ az vm deallocate -g rg-dr-wus3 -n vm-web-wus3-2
 az sql failover-group set-primary -g rg-dr-cus -s <DR SQL server> -n <failover group>
 ```
 
-![Central US now Primary in the failover group](screenshots/15-sql-failover.png)
-
 **3. Fail over compute.** Run the recovery plan from West US 3 to Central US with the latest processed recovery point. I left shutdown unchecked, since a region that's down can't shut anything down gracefully:
 
 ![Recovery plan failover settings](screenshots/15-asr-failover-config.png)
