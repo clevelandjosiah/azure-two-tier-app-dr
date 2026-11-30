@@ -54,7 +54,7 @@ az vm list-usage --location westus3 --query "[?contains(name.value,'DSv7')]" -o 
 
 | Resource | Name |
 |---|---|
-| GitHub repository | `clevelandjosiah/two-tier-dr` |
+| GitHub repository | `clevelandjosiah/azure-two-tier-app-dr` |
 | Regions | West US 3 (`wus3`), primary. Central US (`cus`), DR. |
 | Resource groups | `rg-tfstate`, `rg-dr-global`, `rg-dr-wus3`, `rg-dr-cus` |
 | State storage | `sttfstate<random>`, container `tfstate`, one key per stack |
