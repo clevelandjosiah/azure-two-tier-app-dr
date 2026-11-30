@@ -2,7 +2,7 @@
 
 ## Video Walkthrough
 
-> 🎥 Loom walkthrough coming soon.
+🎥 [Watch the Loom walkthrough](https://www.loom.com/share/90cd5b8e7a464e8699faf1845cb52170)
 
 ## Project Overview
 
