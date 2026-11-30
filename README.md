@@ -490,8 +490,6 @@ az vm deallocate -g rg-dr-wus3 -n vm-web-wus3-2
 az sql failover-group set-primary -g rg-dr-cus -s <DR SQL server> -n <failover group>
 ```
 
-The listener name doesn't change, so the app's connection string doesn't either:
-
 ![Central US now Primary in the failover group](screenshots/15-sql-failover.png)
 
 **3. Fail over compute.** Run the recovery plan from West US 3 to Central US with the latest processed recovery point. I left shutdown unchecked, since a region that's down can't shut anything down gracefully:
@@ -538,136 +536,8 @@ The 31 minutes is honest drill time, not automation time. Most of it was me work
 
 <!-- TODO: add once Outlook is back up -->
 <!-- ![Alert email from ag-dr-lab](screenshots/15-alert-email.png) -->
-> 📧 *Screenshot pending: the `ag-dr-lab` email for `alert-frontdoor-primary-down`. It shows the same 12:13 PM fire time, so it's part of the false-positive finding.*
 
 I skipped failback. Reprotecting Central US back to West US 3 means another full replication cycle, and the lab was being destroyed right after.
-
-### 16. Break and fix: what went wrong while building
-
-**Before deployment**
-
-1. **The storage account wouldn't create.** The bootstrap script failed with `SubscriptionNotFound`, even though the subscription was listed, enabled, and my default. The real cause was that the `Microsoft.Storage` resource provider wasn't registered. Registering it fixed the script, and I registered every provider the lab needs up front.
-2. **GitHub secrets returned a 404.** `gh secret set` failed with `failed to fetch public key: HTTP 404` because the repository didn't exist on GitHub yet. Creating the repo first fixed it.
-3. **One stack's state held another stack's resources.** The global stack's `backend.tf` was copied from the primary's, so the first global apply wrote into the **primary's** state file. When I corrected the key, `terraform init -migrate-state` copied the state to the new key but left the original behind. The primary plan then showed `2 to destroy` on a stack that had never been deployed. `terraform state show` confirmed the primary state held `rg-dr-global`, and applying would have destroyed the global resource group and DNS zone. I removed both entries with `terraform state rm`, which only edits Terraform's records, and the plan dropped to 0 to destroy while global still showed no changes.
-4. **Validate caught a type error.** When I added cross-region SQL rules, I passed a list to `destination_address_prefix` and `source_address_prefix`, which only take a single string. The plural forms fixed it.
-5. **The SSH key didn't exist.** `file()` failed on `keys/web.pub` because the key had never been generated on this machine.
-6. **A stack referenced a missing module.** Adding the backup module failed with `Reference to undeclared module` because the stack had no `module "compute"` block to read `vm_ids` from.
-
-**During deployment**
-
-7. **East US 2 couldn't host the lab.** The first primary apply failed twice: `SkuNotAvailable` for `Standard_B2s`, and `ProvisioningDisabled` for Azure SQL. I checked SQL capability across seven regions, and only Central US and West US 3 allowed SQL servers. I destroyed the partial deployment, updated the allowed-locations policy, renamed the stack to `primary-wus3`, and changed `eastus2` to `westus3` throughout the code. Central US stayed the DR region, so the DR stack didn't change at all.
-8. **Quota isn't the same as availability.** I had 4 B-series vCPUs of quota in both regions, but `az vm list-skus` showed `Standard_B2s` as `NotAvailableForSubscription` in both. I listed sizes with no restrictions in both regions and chose `Standard_D2s_v7`. Sizes from v6 onward need `disk_controller_type = "NVMe"`.
-9. **A missing output broke the workflow.** `lb_public_ip` wasn't in the regional stacks' outputs, which Front Door reads through remote state. I added it to both and ran `terraform apply -refresh-only` to write it to state without changing resources.
-10. **A hidden prompt held the state lock.** I piped `terraform plan` through `grep`, which hid an input prompt, so the plan hung while holding the state lock. The next plan failed with `state blob is already locked`. I released it with `terraform force-unlock` and stopped filtering plan output.
-11. **Azure no longer lets you turn off soft delete.** Creating the Site Recovery vault failed: `soft_delete_enabled cannot be false`. Azure made soft delete mandatory on new Recovery Services vaults. I set it to `true`, and the provider now marks the argument as deprecated.
-12. **Front Door is blocked on Free Trial.** `Free Trial and Student account is forbidden for Azure Frontdoor resources`. I upgraded the subscription to Pay-As-You-Go. The alternative was Traffic Manager, which would have meant exposing the origins to the internet.
-13. **Site Recovery fabrics collided.** Terraform created both fabrics at once, and the API rejected the second with a misleading `resource already exists`. A listing showed only one fabric existed. Adding `depends_on` so they create one at a time fixed it.
-14. **Site Recovery can't use a public load balancer.** Enabling replication failed with `The public load balancer 'lb-dr-cus' being used is unsupported`. Site Recovery only attaches recovered VMs to internal load balancers. I removed the setting and made it a post-failover step. In production, an Azure Automation runbook inside the recovery plan would do it automatically.
-
-**During testing**
-
-15. **The failover alert was broken from the start.** `alert-frontdoor-primary-down` fired at 12:13 PM, three hours before the outage. The metric it watched, origin health percentage, averaged under 2% even while both VMs were healthy, so a `< 25%` threshold was always true. An alert that's always firing teaches people to ignore it. The fix is to alert on Front Door's origin request count or 5xx rate instead, and to test every alert by triggering it on purpose before trusting it.
-16. **Recovered VMs reported the wrong region.** cloud-init wrote the page using a Terraform variable, so after failover the Central US VMs still said `westus3`. The page is now corrected from the Instance Metadata Service, and the permanent fix is for cloud-init to read the region from it at boot. Site Recovery also names recovered VMs after their replicated items (`repl-web-zone1`), while the hostname inside the disk stays `vm-web-wus3-1`.
-
-## Verification Checklist
-
-- [x] All resource providers registered
-- [x] Pipeline identity exists with federated credentials for `main` and pull requests
-- [x] State storage is geo-redundant, versioned, soft-delete protected, and locked
-- [x] Management group exists, and the pipeline has Resource Policy Contributor on it
-- [x] Global stack deployed: DNS zone, Log Analytics, and both policy assignments
-- [x] `terraform validate` passes for all four stacks
-- [x] Primary and DR regions deployed
-- [x] Both VMs show Protected in Site Recovery
-- [x] Site reachable through Front Door from `westus3`
-- [x] Origins unreachable directly from the internet
-- [x] Lateral movement blocked, and drift restored by Terraform
-- [x] SQL reachable only through the private endpoint
-- [x] Site survives one deallocated VM
-- [x] Regional failover completed, with RTO measured
-- [ ] Web tier RPO measured
-- [ ] Failback completed
-- [ ] Front Door alert redesigned and tested
-- [ ] Load balancer attachment automated in the recovery plan
-- [ ] CI pipeline authenticates to Azure and runs a plan
-
-## Troubleshooting
-
-| Issue | Cause | Fix |
-|---|---|---|
-| `SubscriptionNotFound` creating the storage account, though the subscription was listed and enabled | `Microsoft.Storage` provider not registered | `az provider register --namespace Microsoft.Storage --wait` |
-| `gh: command not found` | GitHub CLI not installed | Installed the GitHub CLI. Secrets can also be added in the browser. |
-| `failed to fetch public key: HTTP 404` from `gh secret set` | The repo didn't exist on GitHub yet | Created the repo, then set the secrets |
-| Terminal stuck at `quote>` after pasting | zsh doesn't treat `#` as a comment when pasting, so an apostrophe in a comment opened a quote | Ctrl+C, then pasted without comments |
-| `Backend configuration changed` | `backend.tf` edited after the last `init` | `terraform init -migrate-state`, since the stack already had state |
-| Primary plan showed `2 to destroy` before it was ever deployed | Primary's state still held global's resources after the backend key was changed | `terraform state rm` on both, then confirmed global still showed no changes |
-| `Inappropriate value for attribute "destination_address_prefix": string required` | A list was passed to the singular attribute | Switched to `destination_address_prefixes` and `source_address_prefixes` |
-| `no file exists at "./../../keys/web.pub"` | SSH key never generated on this machine | Generated the key pair and copied the public key into the repo |
-| `Reference to undeclared module` | Stack referenced `module.compute`, but the block was missing | Added the `module "compute"` block |
-| `terraform init` returned 403 on my laptop | Only the pipeline had data access to the state account | Granted myself Storage Blob Data Contributor |
-| `SkuNotAvailable` for `Standard_B2s` | Size restricted for the subscription in that region | Listed unrestricted sizes in both regions and switched to `Standard_D2s_v7` |
-| SQL server create failed with `ProvisioningDisabled` | Region closed to new SQL servers for the subscription | Checked `az sql location-capability show` per region and moved the primary to West US 3 |
-| `git mv` failed with `bad source` | Ran from inside `terraform/`, then hit an untracked lock file | Ran from the repo root and removed `.terraform.lock.hcl` before moving |
-| `Output "lb_public_ip" not found` | Output missing from the stack | Added it and ran `terraform apply -refresh-only` |
-| `curl` to the load balancer hung | NSG only allows HTTP from Front Door | Expected. Tested from inside the VMs with `az vm run-command`. |
-| `stat tfplan: no such file or directory` | The plan failed, and `grep` hid the error | Ran the plan without filtering |
-| `state blob is already locked` | An earlier plan was stuck on a hidden prompt | `terraform force-unlock <lock id>` |
-| `soft_delete_enabled cannot be false` | Azure now enforces soft delete on new vaults | Set `soft_delete_enabled = true` |
-| `Free Trial and Student account is forbidden for Azure Frontdoor resources` | Subscription type | Upgraded to Pay-As-You-Go |
-| `The resource already exists` on the second ASR fabric | Both fabrics created in parallel | `depends_on` between the fabrics |
-| `The public load balancer 'lb-dr-cus' being used is unsupported` | Site Recovery only supports internal load balancers | Removed the setting and attached the VMs after failover |
-| `FailoverGroupFailoverRequestOnPrimary` | The role changed while the request was in flight | Checked the partner's role. Failover had already completed. |
-| `ResourceNotFound` for `vm-web-wus3-1` in `rg-dr-cus` | Site Recovery names recovered VMs after the replicated items | Listed VMs in Central US and used `repl-web-zone1` and `repl-web-zone2` |
-| Origin health metric near 0% while healthy | The metric reads very low at this traffic level | Used origin request count to show the failover |
-
-## Cleanup
-
-Site Recovery and the failover group create resources Terraform doesn't track: the recovered VMs, their disks and NICs, and the database copy in Central US. These block a normal `terraform destroy` of the DR stack, so after a failover without failback I tore down in this order:
-
-```bash
-cd terraform/stacks/dr-replication && terraform destroy
-
-az group delete -n rg-dr-cus --yes
-cd ../dr-cus && terraform state list | xargs -n1 terraform state rm
-
-cd ../primary-wus3 && terraform destroy
-cd ../global && terraform destroy
-```
-
-Deleting `rg-dr-cus` directly removes everything in it, tracked or not. Clearing that stack's state afterward keeps Terraform from looking for resources that no longer exist.
-
-To remove everything permanently, including the one-time setup:
-
-```bash
-SA=$(az storage account list -g rg-tfstate --query "[0].name" -o tsv)
-az lock delete --name tfstate-cannot-delete -g rg-tfstate \
-  --resource $SA --resource-type Microsoft.Storage/storageAccounts
-az group delete --name rg-tfstate --yes
-
-az account management-group subscription remove --name mg-dr-lab --subscription $SUB_ID
-az account management-group delete --name mg-dr-lab
-
-az ad app delete --id $(az ad app list --display-name gh-two-tier-dr --query "[0].appId" -o tsv)
-```
-
-The lock has to be removed before the state account can be deleted. Deleting the app registration also removes its federated credentials, and its role assignments stop applying. The GitHub secrets can stay, since they point at an identity that no longer exists.
-
-## Key Takeaways
-
-- **High availability and disaster recovery are different layers.** Zones survive a datacenter failure. Only a second region survives a regional one.
-- **Check the region before writing the code.** Quota, VM size availability, and service availability are three different checks, and my original primary region failed two of them.
-- **Modules made the region move cheap.** Moving the primary meant renaming one stack and changing a few values, because nothing region-specific lived in the modules.
-- **Site Recovery copies mistakes.** It replicates corruption and ransomware within minutes, which is why backups are a separate layer and not the failover path.
-- **Front Door only moves traffic.** RTO depends on how fast the replicas and the database fail over, not on routing.
-- **Every manual step in a recovery plan costs minutes.** Site Recovery's own job took under 4 minutes. Most of the 31-minute drill was me.
-- **An alert you haven't triggered is an assumption.** Mine fired constantly and would never have signaled the real outage.
-- **Defense in depth works even inside one NSG.** Opening lateral movement took two bad changes, not one.
-- **Governance can block recovery.** An enforced tag policy would deny the untagged resources Site Recovery creates during a failover.
-- **State needs disaster recovery too.** If state lived in the primary region, Terraform would be locked out exactly when it's needed most.
-- **Read every plan before applying.** A plan that destroys resources on a stack that was never deployed is a warning, not a formality.
-- **`-migrate-state` copies, it doesn't move.** The old state stays behind, still claiming the resources.
-- **Error messages can point the wrong way.** `SubscriptionNotFound` was really an unregistered resource provider, and `resource already exists` was really a race condition.
-- **A PaaS database never lives in your network.** A private endpoint brings a private doorway to it instead.
 
 ---
 
